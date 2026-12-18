@@ -29,6 +29,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import javax.microedition.lcdui.ResourceLoader;
 import javax.microedition.media.PlayerImpl;
 import javax.microedition.midlet.MIDlet;
@@ -42,11 +43,7 @@ public class MainActivity extends Activity {
     private boolean audioMuted = false;
     private int displayMode = 1; // 1 = Fullscreen Stretch, 0 = Fit Aspect (800x480)
 
-    // GT Racing Cheats
-    private volatile boolean godModeEnabled = false;
-    private volatile boolean infiniteMagicEnabled = false;
-    private volatile boolean oneHitKoEnabled = false;
-    private volatile boolean cheatLoopRunning = true;
+    private static final int RACE_SCREEN = 47;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -96,109 +93,121 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                while (cheatLoopRunning) {
-                    try {
-                        if (godModeEnabled || infiniteMagicEnabled || oneHitKoEnabled) {
-                            applyActiveCheats();
-                        }
-                        Thread.sleep(120);
-                    } catch (Throwable ignored) {}
-                }
-            }
-        }, "WOTTCheatThread").start();
-
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
                 try {
                     Thread.sleep(120);
-                    Log.i(TAG, "Starting MIDlet GloftTITA...");
+                    Log.i(TAG, "Starting MIDlet GloftREDR...");
                     Class<?> cls = Class.forName("GloftREDR");
                     midlet = (MIDlet) cls.getDeclaredConstructor().newInstance();
                     Method startApp = cls.getDeclaredMethod("startApp");
                     startApp.setAccessible(true);
                     startApp.invoke(midlet);
-                    Log.i(TAG, "MIDlet GloftTITA started successfully!");
+                    Log.i(TAG, "MIDlet GloftREDR started successfully!");
                 } catch (Throwable t) {
-                    Log.e(TAG, "Error starting MIDlet GloftTITA", t);
+                    Log.e(TAG, "Error starting MIDlet GloftREDR", t);
                 }
             }
         }, "MidletBootThread").start();
     }
 
-    private static Field findField(Class<?> cls, String name, Class<?> type) {
-        for (Field f : cls.getDeclaredFields()) {
-            if (name.equals(f.getName()) && f.getType() == type) {
-                f.setAccessible(true);
-                return f;
+    private static Field engineField(Class<?> engine, String name, Class<?> type)
+            throws NoSuchFieldException {
+        for (Field field : engine.getDeclaredFields()) {
+            if (name.equals(field.getName()) && field.getType() == type) {
+                field.setAccessible(true);
+                return field;
             }
         }
-        return null;
+        throw new NoSuchFieldException(name + " (" + type.getName() + ")");
     }
 
-    private static Field findFieldByTypeName(Class<?> cls, String name, String typeName) {
-        for (Field f : cls.getDeclaredFields()) {
-            if (name.equals(f.getName()) && typeName.equals(f.getType().getName())) {
-                f.setAccessible(true);
-                return f;
+    private void applyRaceCheat(javax.microedition.lcdui.Canvas canvas, boolean winRace) {
+        try {
+            Class<?> engine = canvas.getClass();
+            Field cheatEnabled = engineField(engine, "C", boolean.class);
+            if (!winRace) {
+                boolean enabled = !cheatEnabled.getBoolean(null);
+                cheatEnabled.setBoolean(null, enabled);
+                showCheatStatus(enabled ? "Mode cheat aktif." : "Mode cheat mati.");
+                return;
             }
+            int screen = engineField(engine, "a", int.class).getInt(null);
+            boolean finished = engineField(engine, "c", boolean.class).getBoolean(null);
+            boolean countdown = engineField(engine, "aj", boolean.class).getBoolean(null);
+            if (screen != RACE_SCREEN || finished || countdown) {
+                showCheatStatus("Mulai balapan dan tunggu hitung mundur selesai.");
+                return;
+            }
+            Object[] cars = (Object[]) engineField(engine, "a", Class.forName("[Lc;")).get(null);
+            if (cars == null || cars.length == 0) {
+                showCheatStatus("Balapan masih dimuat.");
+                return;
+            }
+            Class<?> carType = cars.getClass().getComponentType();
+            Object player = engineField(engine, "a", carType).get(null);
+            int playerIndex = Arrays.asList(cars).indexOf(player);
+            if (player == null || playerIndex < 0) {
+                showCheatStatus("Mobil pemain belum siap.");
+                return;
+            }
+            Field rank = engineField(carType, "H", int.class);
+            Field finishPosition = engineField(engine, "dr", int.class);
+            Field positionInput = engineField(engine, "D", boolean.class);
+            // Keep the result list and the ranking fields in the same order before native finish.
+            System.arraycopy(cars, 0, cars, 1, playerIndex);
+            cars[0] = player;
+            for (int index = 0; index < cars.length; index++) {
+                rank.setInt(cars[index], index);
+            }
+            // The finish command uses value % car count as its zero-based rank.
+            positionInput.setBoolean(null, false);
+            cheatEnabled.setBoolean(null, true);
+            finishPosition.setInt(null, cars.length);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.e(TAG, "Unable to apply GT Racing cheat", e);
+            showCheatStatus("Cheat tidak bisa diterapkan.");
         }
-        return null;
     }
 
-    private Object getHeroObj() {
-        try {
-            Class<?> pCls = Class.forName("p");
-            Field fb = findFieldByTypeName(pCls, "b", "o");
-            if (fb != null) return fb.get(null);
-        } catch (Throwable ignored) {}
-        return null;
-    }
-
-    private void applyActiveCheats() {
-        try {
-            Class<?> fCls = Class.forName("f");
-            Field fC = findField(fCls, "C", boolean.class);
-            if (fC != null) {
-                fC.setBoolean(null, godModeEnabled);
+    private void showCheatStatus(String message) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
             }
-        } catch (Throwable ignored) {}
+        });
     }
 
     public void showCheatDialog() {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                String[] cheats = new String[]{
-                        "⚡ Mode Cheat Bawaan (CHEAT ENABLED): " + (godModeEnabled ? "AKTIF ✅" : "MATI ❌"),
-                        "🔄 Restart Game"
-                };
-
-                AlertDialog.Builder builder = new AlertDialog.Builder(MainActivity.this, AlertDialog.THEME_DEVICE_DEFAULT_DARK);
-                builder.setTitle("⚡ CHEAT GT RACING");
-                builder.setItems(cheats, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (which == 0) {
-                            godModeEnabled = !godModeEnabled;
-                            applyActiveCheats();
-                            Toast.makeText(MainActivity.this, godModeEnabled ? "⚡ CHEAT ENABLED AKTIF!" : "⚡ Cheat MATI", Toast.LENGTH_SHORT).show();
-                        } else if (which == 1) {
-                            recreate();
-                        }
-                        hideSystemUI();
-                    }
-                });
-                builder.setNegativeButton("Tutup", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        dialog.dismiss();
-                        hideSystemUI();
-                    }
-                });
-                builder.show();
+        javax.microedition.lcdui.Canvas canvas = javax.microedition.lcdui.Canvas.currentInstance;
+        if (canvas == null) {
+            showCheatStatus("Game masih dimuat.");
+            return;
+        }
+        boolean enabled;
+        try {
+            enabled = engineField(canvas.getClass(), "C", boolean.class).getBoolean(null);
+        } catch (ReflectiveOperationException e) {
+            Log.e(TAG, "Unable to read GT Racing cheat mode", e);
+            showCheatStatus("Cheat tidak tersedia.");
+            return;
+        }
+        String[] cheats = {
+            "Menangkan Balapan (Posisi 1)",
+            "Mode Cheat Bawaan: " + (enabled ? "AKTIF" : "MATI"),
+            "Restart Game"
+        };
+        AlertDialog.Builder builder = new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK);
+        builder.setTitle("Cheat GT Racing");
+        builder.setItems(cheats, (dialog, action) -> {
+            if (action == 2) {
+                recreate();
+            } else if (!canvas.postGameAction(() -> applyRaceCheat(canvas, action == 0))) {
+                showCheatStatus("Tunggu sampai cheat sebelumnya diterapkan.");
             }
         });
+        builder.setNegativeButton("Tutup", null);
+        AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(closed -> hideSystemUI());
+        dialog.show();
     }
 
     public void showMenuDialog() {
@@ -286,12 +295,6 @@ public class MainActivity extends Activity {
         if (javax.microedition.lcdui.Canvas.currentInstance != null) {
             try { javax.microedition.lcdui.Canvas.currentInstance.dispatchShowNotify(); } catch (Throwable ignored) {}
         }
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        cheatLoopRunning = false;
     }
 
     @Override

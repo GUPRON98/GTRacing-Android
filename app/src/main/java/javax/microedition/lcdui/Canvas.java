@@ -3,6 +3,7 @@ package javax.microedition.lcdui;
 import android.graphics.Bitmap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 public abstract class Canvas extends Displayable {
     public static final int UP = 1;
@@ -39,7 +40,7 @@ public abstract class Canvas extends Displayable {
     public static volatile SurfacePresenter presenter;
     public static volatile Bitmap screenBitmap;
     public static final Object renderLock = new Object();
-    public static volatile Runnable pendingGameThreadAction = null;
+    private final AtomicReference<Runnable> pendingGameAction = new AtomicReference<>();
 
     private Graphics bufferGraphics;
     private volatile boolean repaintRequested = false;
@@ -67,10 +68,13 @@ public abstract class Canvas extends Displayable {
         repaintRequested = true;
     }
 
+    public boolean postGameAction(Runnable action) {
+        return pendingGameAction.compareAndSet(null, action);
+    }
+
     public void serviceRepaints() {
-        Runnable act = pendingGameThreadAction;
+        Runnable act = pendingGameAction.getAndSet(null);
         if (act != null) {
-            pendingGameThreadAction = null;
             try { act.run(); } catch (Throwable t) { t.printStackTrace(); }
         }
         if (!repaintRequested) return;
